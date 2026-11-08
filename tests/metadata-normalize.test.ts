@@ -96,4 +96,53 @@ describe('normalizeMetadata', () => {
     expect(normalizeMetadata(raw({ id: '../<script>' }), undefined).id).toBe('script');
     expect(() => normalizeMetadata(raw({ id: '///' }), undefined)).toThrow(/ID медиа/);
   });
+
+  it('извлекает исполнителя, название трека и альбом для SoundCloud треков', () => {
+    const metadata = normalizeMetadata(
+      raw({
+        id: 2181168775,
+        title: 'BATO - Miura',
+        track: 'BATO - Miura',
+        artist: 'BATO',
+        artists: ['BATO'],
+        album: null,
+        uploader: 'Русская Рэп-Сцена',
+      }),
+      undefined,
+      'SoundCloud track',
+    );
+    expect(metadata.artist).toBe('BATO');
+    expect(metadata.track).toBe('Miura');
+    expect(metadata.album).toBe('Miura');
+    expect(metadata.title).toBe('BATO - Miura');
+    expect(metadata.uploader).toBe('Русская Рэп-Сцена');
+  });
+
+  it('разбирает исполнителя из списка artists и разделяет "Artist - Track"', () => {
+    const metadata = normalizeMetadata(
+      raw({
+        id: 2338702046,
+        title: 'PureSnow, Yukan - Risky (prod. puresnow)',
+        artists: ['PureSnow', 'Yukan'],
+      }),
+      undefined,
+    );
+    expect(metadata.artist).toBe('PureSnow, Yukan');
+    expect(metadata.track).toBe('Risky (prod. puresnow)');
+    expect(metadata.album).toBe('Risky (prod. puresnow)');
+  });
+
+  it('парсит "Artist - Track" из названия, если artist не указан', () => {
+    const metadata = normalizeMetadata(
+      raw({
+        id: 111,
+        title: 'The Weeknd — Blinding Lights',
+        uploader: 'RandomUser',
+      }),
+      undefined,
+    );
+    expect(metadata.artist).toBe('The Weeknd');
+    expect(metadata.track).toBe('Blinding Lights');
+    expect(metadata.album).toBe('Blinding Lights');
+  });
 });

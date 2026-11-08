@@ -165,7 +165,21 @@ export function buildDownloadArgs(options: BuildDownloadArgsOptions): string[] {
 
   const args = commonDownloadArgs(options);
   if (options.selection.kind === 'audio') {
-    args.push('--format', options.selector, '--extract-audio', '--audio-format', 'mp3', '--audio-quality', '0');
+    args.push(
+      '--format',
+      options.selector,
+      '--extract-audio',
+      '--audio-format',
+      'mp3',
+      '--audio-quality',
+      '0',
+      '--embed-metadata',
+      '--embed-thumbnail',
+      '--parse-metadata',
+      '%(artist,uploader)s:%(artist)s',
+      '--parse-metadata',
+      '%(album,title)s:%(album)s',
+    );
   } else {
     args.push('--format', options.selector, '--merge-output-format', 'mp4');
   }
@@ -194,6 +208,12 @@ export function buildSoundCloudDownloadArgs(options: BuildSoundCloudArgsOptions)
     'mp3',
     '--audio-quality',
     SOUNDCLOUD_AUDIO_QUALITY,
+    '--embed-metadata',
+    '--embed-thumbnail',
+    '--parse-metadata',
+    '%(artist,uploader)s:%(artist)s',
+    '--parse-metadata',
+    '%(album,title)s:%(album)s',
     options.url,
   ];
 }

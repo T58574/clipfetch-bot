@@ -1,10 +1,9 @@
 import { InputFile, type Api } from 'grammy';
 import type { AppConfig } from '../config.js';
 import { ProcessTimeoutError, TaskCancelledError, TelegramSendError, describeTelegramError } from '../errors.js';
-import { truncate } from '../format.js';
 import type { MediaSelection, VideoMetadata } from '../types.js';
 import type { DownloadedFile } from '../ytdlp/download.js';
-import { buildMediaCaption, findVideoDimensions } from './media-info.js';
+import { audioPerformer, audioTitle, buildMediaCaption, findVideoDimensions, mediaFileName } from './media-info.js';
 import { toTelegramSignal } from './telegram-signal.js';
 
 export interface SendMediaOptions {
@@ -23,19 +22,21 @@ export async function sendMedia(options: SendMediaOptions): Promise<void> {
   const timeoutSignal = AbortSignal.timeout(options.config.uploadTimeoutMs);
   const combinedSignal = AbortSignal.any([signal, timeoutSignal]);
   const caption = buildMediaCaption(metadata, selection);
-  const input = new InputFile(file.path, `${metadata.id}.${file.extension}`);
+  const fileName = mediaFileName(metadata, file.extension);
+  const input = new InputFile(file.path, fileName);
   const telegramSignal = toTelegramSignal(combinedSignal);
 
   try {
     if (selection.kind === 'audio') {
+      const performer = audioPerformer(metadata);
       await api.sendAudio(
         chatId,
         input,
         {
           caption,
           parse_mode: 'HTML',
-          title: truncate(metadata.title, 64),
-          ...(metadata.uploader ? { performer: truncate(metadata.uploader, 64) } : {}),
+          title: audioTitle(metadata),
+          ...(performer ? { performer } : {}),
           ...(metadata.durationSec !== undefined ? { duration: metadata.durationSec } : {}),
         },
         telegramSignal,

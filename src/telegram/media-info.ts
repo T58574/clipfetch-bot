@@ -44,17 +44,45 @@ export function videoDimensions(metadata: VideoMetadata, height: number): { widt
   };
 }
 
-/** Название файла, которое увидит пользователь в Telegram. */
+/** Очищает строку для безопасного имени файла (без запрещённых ОС символов). */
+export function sanitizeFileName(name: string, fallback: string, maxLen = 120): string {
+  const cleaned = name
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/[:|]/g, ' - ')
+    .replace(/[/\\*?"<>]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  if (!cleaned) return fallback;
+  return cleaned.slice(0, maxLen).trim().replace(/^[.\s]+|[.\s]+$/g, '') || fallback;
+}
+
+/** Название файла, которое увидит пользователь в Telegram при скачивании. */
 export function mediaFileName(metadata: VideoMetadata, extension: string): string {
-  return `${metadata.id}.${extension}`;
+  let base: string;
+  if (extension === 'mp3') {
+    const performer = metadata.artist ?? metadata.uploader;
+    const track = metadata.track;
+    if (performer && track && !metadata.title.toLowerCase().startsWith(performer.toLowerCase())) {
+      base = `${performer} - ${track}`;
+    } else {
+      base = metadata.title;
+    }
+  } else {
+    base = metadata.title;
+  }
+  const sanitized = sanitizeFileName(base, metadata.id, 120);
+  return `${sanitized}.${extension}`;
 }
 
-/** Название трека для DocumentAttributeAudio. */
+/** Название трека для DocumentAttributeAudio и Bot API sendAudio. */
 export function audioTitle(metadata: VideoMetadata): string {
-  return truncate(metadata.title, ATTRIBUTE_TITLE_LIMIT);
+  const candidate = metadata.track ?? metadata.title;
+  return truncate(candidate, ATTRIBUTE_TITLE_LIMIT);
 }
 
-/** Исполнитель для DocumentAttributeAudio. */
+/** Исполнитель для DocumentAttributeAudio и Bot API sendAudio. */
 export function audioPerformer(metadata: VideoMetadata): string | undefined {
-  return metadata.uploader ? truncate(metadata.uploader, ATTRIBUTE_TITLE_LIMIT) : undefined;
+  const performer = metadata.artist ?? metadata.uploader;
+  return performer ? truncate(performer, ATTRIBUTE_TITLE_LIMIT) : undefined;
 }

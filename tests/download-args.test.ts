@@ -29,6 +29,8 @@ describe('buildDownloadArgs', () => {
     expect(args).toContain('--extract-audio');
     expect(args).toContain('mp3');
     expect(args).toContain('--audio-quality');
+    expect(args).toContain('--embed-metadata');
+    expect(args).toContain('--embed-thumbnail');
     expect(args).toContain('--no-playlist');
     expect(args).toContain('--ignore-config');
     expect(args[args.indexOf('--format') + 1]).toBe(AUDIO_FORMAT_SELECTOR);
@@ -149,6 +151,8 @@ describe('buildSoundCloudDownloadArgs', () => {
     expect(args).toContain('--extract-audio');
     expect(args[args.indexOf('--audio-format') + 1]).toBe('mp3');
     expect(args[args.indexOf('--audio-quality') + 1]).toBe(SOUNDCLOUD_AUDIO_QUALITY);
+    expect(args).toContain('--embed-metadata');
+    expect(args).toContain('--embed-thumbnail');
     expect(args).toContain('--no-playlist');
     expect(args).not.toContain('--merge-output-format');
     expect(args[args.length - 1]).toBe(URL);

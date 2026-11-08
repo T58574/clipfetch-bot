@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { Api } from 'telegram';
-import { audioPerformer, audioTitle, buildMediaCaption, findVideoDimensions, videoDimensions } from '../src/telegram/media-info.js';
+import {
+  audioPerformer,
+  audioTitle,
+  buildMediaCaption,
+  findVideoDimensions,
+  mediaFileName,
+  sanitizeFileName,
+  videoDimensions,
+} from '../src/telegram/media-info.js';
 import { buildMediaAttributes } from '../src/telegram/send-mtproto.js';
 import type { VideoMetadata } from '../src/types.js';
 
@@ -59,5 +67,61 @@ describe('buildMediaAttributes', () => {
     const long: VideoMetadata = { ...metadata, title: 'x'.repeat(200), uploader: undefined };
     expect(audioTitle(long)).toHaveLength(64);
     expect(audioPerformer(long)).toBeUndefined();
+  });
+
+  it('отдаёт artist вместо uploader и track вместо полного title', () => {
+    const scTrack: VideoMetadata = {
+      ...metadata,
+      title: 'BATO - Miura',
+      artist: 'BATO',
+      track: 'Miura',
+      uploader: 'Русская Рэп-Сцена',
+    };
+    expect(audioPerformer(scTrack)).toBe('BATO');
+    expect(audioTitle(scTrack)).toBe('Miura');
+  });
+});
+
+describe('mediaFileName и sanitizeFileName', () => {
+  it('чистит спецсимволы и ограничивает длину', () => {
+    expect(sanitizeFileName('Track: / \\ * ? " < > | Name', 'fallback')).toBe('Track - _ _ _ _ _ _ _ - Name');
+    expect(sanitizeFileName('   ', 'fallback')).toBe('fallback');
+  });
+
+  it('формирует имя MP3 файла вида "Исполнитель - Трек.mp3" вместо числового ID', () => {
+    const scTrack: VideoMetadata = {
+      ...metadata,
+      id: '2181168775',
+      title: 'BATO - Miura',
+      artist: 'BATO',
+      track: 'Miura',
+      uploader: 'Русская Рэп-Сцена',
+    };
+    expect(mediaFileName(scTrack, 'mp3')).toBe('BATO - Miura.mp3');
+  });
+
+  it('не дублирует исполнителя, если он уже в начале заголовка', () => {
+    const track: VideoMetadata = {
+      ...metadata,
+      id: '12381283821',
+      title: 'BATO - Miura',
+      artist: 'BATO',
+    };
+    expect(mediaFileName(track, 'mp3')).toBe('BATO - Miura.mp3');
+  });
+
+  it('склеивает исполнителя и название, если название без исполнителя', () => {
+    const track: VideoMetadata = {
+      ...metadata,
+      id: '2338702046',
+      title: 'Risky (prod. puresnow)',
+      artist: 'PureSnow, Yukan',
+      track: 'Risky (prod. puresnow)',
+    };
+    expect(mediaFileName(track, 'mp3')).toBe('PureSnow, Yukan - Risky (prod. puresnow).mp3');
+  });
+
+  it('для видео использует заголовок с расширением', () => {
+    expect(mediaFileName(metadata, 'mp4')).toBe('Тестовое видео.mp4');
   });
 });

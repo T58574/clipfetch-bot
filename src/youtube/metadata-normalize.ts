@@ -19,6 +19,11 @@ interface RawMetadata {
   title?: unknown;
   duration?: unknown;
   uploader?: unknown;
+  creator?: unknown;
+  artist?: unknown;
+  artists?: unknown;
+  track?: unknown;
+  album?: unknown;
   is_live?: unknown;
   live_status?: unknown;
   _type?: unknown;
@@ -73,6 +78,35 @@ function metadataId(rawValue: unknown, expectedId: string | undefined): string {
   throw new UnsupportedVideoError('invalid_metadata', 'yt-dlp не вернул ID медиа');
 }
 
+/**
+ * Разделяет строку вида "Artist - Track" (дефис, тире, длинное тире).
+ */
+export function splitArtistTitle(title: string): { artist?: string; track?: string } {
+  const match = title.match(/^(.+?)\s+[-—–]\s+(.+)$/);
+  if (match && match[1] && match[2]) {
+    const artist = match[1].trim();
+    const track = match[2].trim();
+    if (artist.length > 0 && track.length > 0) {
+      return { artist, track };
+    }
+  }
+  return {};
+}
+
+/**
+ * Убирает префикс исполнителя из названия, если строка начинается с "Artist - ".
+ */
+export function stripArtistPrefix(title: string, artist: string): string {
+  const trimmedArtist = artist.trim();
+  if (!trimmedArtist) return title;
+  const escaped = trimmedArtist.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = title.match(new RegExp(`^${escaped}\\s*[-—–:]\\s*(.+)$`, 'i'));
+  if (match && match[1]?.trim()) {
+    return match[1].trim();
+  }
+  return title;
+}
+
 export function normalizeMetadata(
   rawValue: unknown,
   expectedVideoId?: string,
@@ -104,12 +138,57 @@ export function normalizeMetadata(
     throw new UnsupportedVideoError('invalid_metadata', 'yt-dlp не вернул пригодные форматы');
   }
 
+  const title = textValue(raw.title, 300) ?? fallbackTitle;
+  const uploader = textValue(raw.uploader, 200);
+
+  let artist: string | undefined;
+  if (typeof raw.artist === 'string') {
+    artist = textValue(raw.artist, 200);
+  } else if (Array.isArray(raw.artists)) {
+    const joined = raw.artists
+      .map((entry) => (typeof entry === 'string' ? entry.trim() : ''))
+      .filter(Boolean)
+      .join(', ');
+    artist = textValue(joined, 200);
+  } else if (typeof raw.creator === 'string') {
+    artist = textValue(raw.creator, 200);
+  }
+
+  const titleSplit = title && title !== fallbackTitle ? splitArtistTitle(title) : {};
+  if (!artist && titleSplit.artist) {
+    artist = textValue(titleSplit.artist, 200);
+  }
+
+  let track: string | undefined;
+  if (typeof raw.track === 'string') {
+    const rawTrack = textValue(raw.track, 300);
+    if (rawTrack) {
+      track = artist ? textValue(stripArtistPrefix(rawTrack, artist), 300) : rawTrack;
+    }
+  } else if (titleSplit.track) {
+    track = textValue(titleSplit.track, 300);
+  } else if (artist && title && title !== fallbackTitle) {
+    track = textValue(stripArtistPrefix(title, artist), 300);
+  }
+
+  let album: string | undefined;
+  if (typeof raw.album === 'string') {
+    album = textValue(raw.album, 200);
+  } else if (track) {
+    album = track;
+  } else if (title && title !== fallbackTitle) {
+    album = title;
+  }
+
   const duration = finiteNumber(raw.duration);
   return {
     id,
-    title: textValue(raw.title, 300) ?? fallbackTitle,
+    title,
     ...(duration !== undefined ? { durationSec: Math.floor(duration) } : {}),
-    ...(textValue(raw.uploader, 200) ? { uploader: textValue(raw.uploader, 200) } : {}),
+    ...(uploader ? { uploader } : {}),
+    ...(artist ? { artist } : {}),
+    ...(album ? { album } : {}),
+    ...(track ? { track } : {}),
     formats,
     hasAudio: formats.some((format) => format.acodec !== undefined && format.acodec !== 'none'),
   };

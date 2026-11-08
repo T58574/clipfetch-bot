@@ -18,6 +18,9 @@ export interface VideoMetadata {
   title: string;
   durationSec?: number;
   uploader?: string;
+  artist?: string;
+  album?: string;
+  track?: string;
   formats: MediaFormat[];
   hasAudio: boolean;
 }
