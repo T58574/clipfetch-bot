@@ -26,6 +26,8 @@ export async function sendMedia(options: SendMediaOptions): Promise<void> {
   const input = new InputFile(file.path, fileName);
   const telegramSignal = toTelegramSignal(combinedSignal);
 
+  const durationSec = file.durationSec ?? metadata.durationSec;
+
   try {
     if (selection.kind === 'audio') {
       const performer = audioPerformer(metadata);
@@ -37,14 +39,19 @@ export async function sendMedia(options: SendMediaOptions): Promise<void> {
           parse_mode: 'HTML',
           title: audioTitle(metadata),
           ...(performer ? { performer } : {}),
-          ...(metadata.durationSec !== undefined ? { duration: metadata.durationSec } : {}),
+          ...(durationSec !== undefined ? { duration: durationSec } : {}),
         },
         telegramSignal,
       );
       return;
     }
 
-    const dimensions = findVideoDimensions(metadata, selection.height);
+    const dimensions =
+      file.width !== undefined && file.height !== undefined
+        ? { width: file.width, height: file.height }
+        : selection.kind === 'video'
+          ? findVideoDimensions(metadata, selection.height)
+          : {};
     await api.sendVideo(
       chatId,
       input,
@@ -53,7 +60,7 @@ export async function sendMedia(options: SendMediaOptions): Promise<void> {
         parse_mode: 'HTML',
         supports_streaming: true,
         ...dimensions,
-        ...(metadata.durationSec !== undefined ? { duration: metadata.durationSec } : {}),
+        ...(durationSec !== undefined ? { duration: durationSec } : {}),
       },
       telegramSignal,
     );

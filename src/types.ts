@@ -33,13 +33,16 @@ export interface VideoQuality {
   exceedsLimit: boolean;
   /** true — выбранный формат видео-only, к нему догрузится отдельная аудиодорожка. */
   needsAudio: boolean;
+  /** Видеокодек из метаданных yt-dlp (если указан). */
+  vcodec?: string;
 }
 
 export type MediaSelection =
   | { kind: 'audio' }
-  | { kind: 'video'; height: number };
+  | { kind: 'video'; height: number }
+  | { kind: 'video_default' };
 
-export type MediaProvider = 'youtube' | 'soundcloud';
+export type MediaProvider = 'youtube' | 'soundcloud' | 'instagram';
 
 export type DownloadStage =
   | 'queued'
@@ -77,4 +80,10 @@ export interface ParsedYouTubeUrl {
   videoId: string;
   canonicalUrl: string;
   hadPlaylistParam: boolean;
+}
+
+export interface ParsedInstagramUrl {
+  shortcode: string;
+  canonicalUrl: string;
+  kind: 'reel' | 'p' | 'tv';
 }

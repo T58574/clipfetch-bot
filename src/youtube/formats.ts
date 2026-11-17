@@ -82,6 +82,7 @@ export function hasDownloadableAudio(metadata: VideoMetadata): boolean {
 
 export function formatSelector(selection: MediaSelection): string {
   if (selection.kind === 'audio') return AUDIO_FORMAT_SELECTOR;
+  if (selection.kind === 'video_default') return 'best[ext=mp4][vcodec^=avc1]/best[ext=mp4]/best';
   if (!Number.isInteger(selection.height) || selection.height < 1 || selection.height > MAX_HEIGHT) {
     throw new Error('Некорректная высота видео');
   }

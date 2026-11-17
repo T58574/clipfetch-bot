@@ -8,6 +8,7 @@ import {
   ToolNotFoundError,
   UnsupportedVideoError,
   classifyYtDlpFailure,
+  instagramFailureMessage,
   soundCloudFailureMessage,
   userMessageForError,
 } from '../src/errors.js';
@@ -28,6 +29,8 @@ describe('classifyYtDlpFailure', () => {
     expect(classifyYtDlpFailure('ERROR: HTTP Error 429: Too Many Requests')).toBe('rate_limited');
     expect(classifyYtDlpFailure('ERROR: Unable to download webpage: [Errno 111] Connection refused')).toBe('network');
     expect(classifyYtDlpFailure('ERROR: ffmpeg exited with code 1')).toBe('conversion');
+    expect(classifyYtDlpFailure('ERROR: [Instagram] Main webpage is locked behind the login page')).toBe('login_required');
+    expect(classifyYtDlpFailure('ERROR: [Instagram] There is no video in this post')).toBe('no_video');
   });
 
   it('возвращает unknown для незнакомого текста', () => {
@@ -74,6 +77,21 @@ describe('userMessageForError', () => {
 
     expect(soundCloudFailureMessage('network')).toContain('SoundCloud');
     expect(soundCloudFailureMessage('unknown')).toContain('логах сервера');
+  });
+
+  it('для Instagram формулирует сообщения про Instagram и карусели', () => {
+    const loginErr = new ExternalCommandError('yt-dlp', 1, 'ERROR: Main webpage is locked behind the login page');
+    const loginMsg = userMessageForError(loginErr, LIMIT, 'instagram');
+    expect(loginMsg).toContain('Instagram');
+    expect(loginMsg).not.toContain('YouTube');
+
+    const noVideoErr = new ExternalCommandError('yt-dlp', 1, 'ERROR: There is no video in this post');
+    expect(userMessageForError(noVideoErr, LIMIT, 'instagram')).toContain('нет видео');
+
+    const carouselMsg = userMessageForError(new UnsupportedVideoError('playlist', 'playlist'), LIMIT, 'instagram');
+    expect(carouselMsg).toContain('карусели');
+
+    expect(instagramFailureMessage('network')).toContain('Instagram');
   });
 });
 

@@ -7,11 +7,16 @@ import { TelegramStartupError, userMessageForError } from '../errors.js';
 import type { Logger } from '../logger.js';
 import { TaskQueue, type QueueEvent } from '../queue.js';
 import type { MediaProvider, MediaSelection, Task, VideoMetadata } from '../types.js';
+import {
+  buildInstagramVideoQualities,
+  hasInstagramDownloadableAudio,
+  hasInstagramFallbackVideo,
+} from '../instagram/formats.js';
 import { buildVideoQualities, hasDownloadableAudio } from '../youtube/formats.js';
 import { parseMediaLink } from '../links.js';
 import { fetchUrlMetadata, fetchVideoMetadata } from '../ytdlp/metadata.js';
 import { parseCallbackData } from './callbacks.js';
-import { createDownloadTask, createSoundCloudTask } from './job.js';
+import { createDownloadTask, createInstagramTask, createSoundCloudTask } from './job.js';
 import type { MtprotoClient } from './mtproto-client.js';
 import { StatusMessage } from './progress-message.js';
 import {
@@ -42,7 +47,7 @@ const METADATA_PLACEHOLDER = '🔎 Получаю информацию о вид
 const SOUNDCLOUD_METADATA_PLACEHOLDER = '🔎 Получаю информацию о треке…';
 const BUSY_REPLY = '⏳ Уже получаю данные по предыдущей ссылке. Дождитесь ответа.';
 const STALE_SELECTION_REPLY = 'Эта клавиатура устарела. Пришлите ссылку заново.';
-const TEXT_ONLY_REPLY = 'Пришлите ссылку на видео YouTube или трек SoundCloud обычным текстом.';
+const TEXT_ONLY_REPLY = 'Пришлите ссылку на видео YouTube, Instagram или трек SoundCloud обычным текстом.';
 
 interface MetadataBox {
   current?: VideoMetadata;
@@ -225,6 +230,53 @@ export async function startBot(options: StartBotOptions): Promise<BotRuntime> {
         return;
       }
 
+      if (link.provider === 'instagram') {
+        const metadata = await fetchUrlMetadata({
+          config: { ...config, workDir: workRoot },
+          url: link.instagram.canonicalUrl,
+          fallbackTitle: 'Instagram video',
+        });
+        logger.info('instagram_metadata_ready', {
+          chatId,
+          shortcode: link.instagram.shortcode,
+          durationSec: metadata.durationSec,
+          formats: metadata.formats.length,
+        });
+
+        const qualities = buildInstagramVideoQualities(metadata, config.uploadLimitBytes);
+        const hasAudio = hasInstagramDownloadableAudio(metadata);
+        const hasFallbackVideo = qualities.length === 0 && hasInstagramFallbackVideo(metadata);
+        if (!hasAudio && qualities.length === 0 && !hasFallbackVideo) {
+          await ctx.api.editMessageText(chatId, placeholder.message_id, renderNoFormats(metadata), { parse_mode: 'HTML' });
+          return;
+        }
+
+        selections.set(placeholder.message_id, {
+          chatId,
+          userId,
+          videoId: link.instagram.shortcode,
+          provider: 'instagram',
+          url: link.instagram.canonicalUrl,
+          metadata,
+        });
+        await ctx.api.editMessageText(
+          chatId,
+          placeholder.message_id,
+          renderVideoInfo(metadata, qualities, hasAudio, false, config.uploadLimitBytes, 'instagram', hasFallbackVideo),
+          {
+            parse_mode: 'HTML',
+            reply_markup: formatSelectionKeyboard(
+              link.instagram.shortcode,
+              qualities,
+              hasAudio,
+              'instagram',
+              hasFallbackVideo,
+            ),
+          },
+        );
+        return;
+      }
+
       const metadata = await fetchVideoMetadata({
         config: { ...config, workDir: workRoot },
         videoId: link.youtube.videoId,
@@ -247,6 +299,7 @@ export async function startBot(options: StartBotOptions): Promise<BotRuntime> {
         chatId,
         userId,
         videoId: link.youtube.videoId,
+        provider: 'youtube',
         metadata,
       });
       await ctx.api.editMessageText(
@@ -256,13 +309,22 @@ export async function startBot(options: StartBotOptions): Promise<BotRuntime> {
         { parse_mode: 'HTML', reply_markup: formatSelectionKeyboard(link.youtube.videoId, qualities, hasAudio) },
       );
     } catch (error) {
-      logger.warn(isSoundCloud ? 'soundcloud_metadata_failed' : 'metadata_failed', {
-        chatId,
-        ...(link.provider === 'soundcloud'
-          ? { trackUrl: link.soundcloud.url }
-          : { videoId: link.youtube.videoId }),
-        error,
-      });
+      logger.warn(
+        isSoundCloud
+          ? 'soundcloud_metadata_failed'
+          : link.provider === 'instagram'
+            ? 'instagram_metadata_failed'
+            : 'metadata_failed',
+        {
+          chatId,
+          ...(link.provider === 'soundcloud'
+            ? { trackUrl: link.soundcloud.url }
+            : link.provider === 'instagram'
+              ? { shortcode: link.instagram.shortcode, url: link.instagram.canonicalUrl }
+              : { videoId: link.youtube.videoId }),
+          error,
+        },
+      );
       ignoreFailure(
         ctx.api.editMessageText(
           chatId,
@@ -318,8 +380,15 @@ export async function startBot(options: StartBotOptions): Promise<BotRuntime> {
       return;
     }
 
+    const expectedProvider = action.kind === 'instagram_format' ? 'instagram' : 'youtube';
+    const expectedId = action.kind === 'instagram_format' ? action.shortcode : action.videoId;
     const entry = selections.get(message.message_id);
-    if (!entry || entry.videoId !== action.videoId || entry.chatId !== chatId) {
+    if (
+      !entry ||
+      entry.videoId !== expectedId ||
+      entry.chatId !== chatId ||
+      (entry.provider ?? 'youtube') !== expectedProvider
+    ) {
       await ctx.answerCallbackQuery({ text: STALE_SELECTION_REPLY, show_alert: true });
       return;
     }
@@ -340,6 +409,33 @@ export async function startBot(options: StartBotOptions): Promise<BotRuntime> {
       config.progressUpdateIntervalMs,
       logger,
     );
+
+    if (action.kind === 'instagram_format') {
+      if (!entry.url) {
+        await ctx.answerCallbackQuery({ text: STALE_SELECTION_REPLY, show_alert: true });
+        return;
+      }
+      const task = createInstagramTask({
+        id: taskId,
+        ownerId: userId,
+        chatId,
+        shortcode: action.shortcode,
+        url: entry.url,
+        selection: action.selection,
+        metadata: entry.metadata,
+        config,
+        sender,
+        logger,
+        workRoot,
+        onMetadata: (fresh) => {
+          metadata.current = fresh;
+        },
+      });
+      startTask({ chatId, provider: 'instagram', selection: action.selection, metadata, status }, task);
+      await ctx.answerCallbackQuery();
+      return;
+    }
+
     const task = createDownloadTask({
       id: taskId,
       ownerId: userId,

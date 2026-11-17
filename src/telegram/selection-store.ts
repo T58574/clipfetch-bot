@@ -4,6 +4,8 @@ export interface SelectionEntry {
   chatId: number;
   userId: number;
   videoId: string;
+  provider?: 'youtube' | 'instagram';
+  url?: string;
   metadata: VideoMetadata;
   createdAt: number;
 }
@@ -12,6 +14,8 @@ export interface SelectionInput {
   chatId: number;
   userId: number;
   videoId: string;
+  provider?: 'youtube' | 'instagram';
+  url?: string;
   metadata: VideoMetadata;
 }
 

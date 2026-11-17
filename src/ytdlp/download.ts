@@ -2,9 +2,11 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { MediaSelection, ProgressUpdate } from '../types.js';
 import { OutputFileMissingError } from '../errors.js';
+import { isInstagramMediaUrl } from '../instagram/url.js';
 import { isSoundCloudMediaUrl } from '../soundcloud/url.js';
 import { findOutputFile } from '../files.js';
 import { networkArgs, type YtDlpNetworkOptions } from './args.js';
+import { probeMediaFile, transcodeToH264 } from './probe.js';
 import { runProcess } from './process.js';
 import { parseYtDlpLine } from './progress.js';
 
@@ -152,6 +154,24 @@ function validateSelector(selector: string): void {
   }
 }
 
+function mp3ConversionArgs(selector: string, audioQuality: string): string[] {
+  return [
+    '--format',
+    selector,
+    '--extract-audio',
+    '--audio-format',
+    'mp3',
+    '--audio-quality',
+    audioQuality,
+    '--embed-metadata',
+    '--embed-thumbnail',
+    '--parse-metadata',
+    '%(artist,uploader)s:%(artist)s',
+    '--parse-metadata',
+    '%(album,title)s:%(album)s',
+  ];
+}
+
 export interface BuildDownloadArgsOptions extends CommonDownloadArgsOptions {
   videoId: string;
   selection: MediaSelection;
@@ -165,21 +185,7 @@ export function buildDownloadArgs(options: BuildDownloadArgsOptions): string[] {
 
   const args = commonDownloadArgs(options);
   if (options.selection.kind === 'audio') {
-    args.push(
-      '--format',
-      options.selector,
-      '--extract-audio',
-      '--audio-format',
-      'mp3',
-      '--audio-quality',
-      '0',
-      '--embed-metadata',
-      '--embed-thumbnail',
-      '--parse-metadata',
-      '%(artist,uploader)s:%(artist)s',
-      '--parse-metadata',
-      '%(album,title)s:%(album)s',
-    );
+    args.push(...mp3ConversionArgs(options.selector, '0'));
   } else {
     args.push('--format', options.selector, '--merge-output-format', 'mp4');
   }
@@ -199,23 +205,28 @@ export function buildSoundCloudDownloadArgs(options: BuildSoundCloudArgsOptions)
   const selector = options.selector ?? SOUNDCLOUD_AUDIO_SELECTOR;
   validateSelector(selector);
 
-  return [
-    ...commonDownloadArgs(options),
-    '--format',
-    selector,
-    '--extract-audio',
-    '--audio-format',
-    'mp3',
-    '--audio-quality',
-    SOUNDCLOUD_AUDIO_QUALITY,
-    '--embed-metadata',
-    '--embed-thumbnail',
-    '--parse-metadata',
-    '%(artist,uploader)s:%(artist)s',
-    '--parse-metadata',
-    '%(album,title)s:%(album)s',
-    options.url,
-  ];
+  return [...commonDownloadArgs(options), ...mp3ConversionArgs(selector, SOUNDCLOUD_AUDIO_QUALITY), options.url];
+}
+
+export interface BuildInstagramArgsOptions extends CommonDownloadArgsOptions {
+  url: string;
+  selection: MediaSelection;
+  selector: string;
+}
+
+/** Instagram поддерживает выбор качества MP4 и извлечение аудио в MP3 (LAME V0). */
+export function buildInstagramDownloadArgs(options: BuildInstagramArgsOptions): string[] {
+  if (!isInstagramMediaUrl(options.url)) throw new Error('Некорректный URL Instagram');
+  validateSelector(options.selector);
+
+  const args = commonDownloadArgs(options);
+  if (options.selection.kind === 'audio') {
+    args.push(...mp3ConversionArgs(options.selector, '0'));
+  } else {
+    args.push('--format', options.selector, '--merge-output-format', 'mp4');
+  }
+  args.push(options.url);
+  return args;
 }
 
 export interface DownloadMediaOptions extends BuildDownloadArgsOptions {
@@ -236,21 +247,43 @@ export interface DownloadSoundCloudOptions extends BuildSoundCloudArgsOptions {
   onProgress: (update: ProgressUpdate) => void;
 }
 
+export interface DownloadInstagramOptions extends BuildInstagramArgsOptions {
+  ytdlpBin: string;
+  ffmpegBin: string;
+  ffprobeBin: string;
+  timeoutMs: number;
+  signal?: AbortSignal;
+  expectedStreams?: number;
+  onProgress: (update: ProgressUpdate) => void;
+}
+
 export interface DownloadedFile {
   path: string;
   sizeBytes: number;
   extension: 'mp3' | 'mp4';
+  width?: number;
+  height?: number;
+  durationSec?: number;
 }
 
-export async function downloadMedia(options: DownloadMediaOptions): Promise<DownloadedFile> {
-  const extension = options.selection.kind === 'audio' ? 'mp3' : 'mp4';
-  const args = buildDownloadArgs(options);
-  const aggregate = createProgressAggregator(options.expectedStreams ?? 1);
+interface RunYtDlpDownloadOptions {
+  ytdlpBin: string;
+  args: string[];
+  workDir: string;
+  extension: 'mp3' | 'mp4';
+  timeoutMs: number;
+  expectedStreams: number;
+  signal?: AbortSignal;
+  onProgress: (update: ProgressUpdate) => void;
+}
+
+async function runYtDlpDownload(options: RunYtDlpDownloadOptions): Promise<string> {
+  const aggregate = createProgressAggregator(options.expectedStreams);
   options.onProgress({ stage: 'downloading' });
 
   await runProcess({
     bin: options.ytdlpBin,
-    args,
+    args: options.args,
     cwd: options.workDir,
     timeoutMs: options.timeoutMs,
     ...(options.signal ? { signal: options.signal } : {}),
@@ -261,33 +294,83 @@ export async function downloadMedia(options: DownloadMediaOptions): Promise<Down
     maxStdoutBytes: 4 * 1024 * 1024,
   });
 
-  const outputPath = await findOutputFile(options.workDir, extension);
-  if (!outputPath) throw new OutputFileMissingError(extension);
+  const outputPath = await findOutputFile(options.workDir, options.extension);
+  if (!outputPath) throw new OutputFileMissingError(options.extension);
+  return outputPath;
+}
+
+export async function downloadMedia(options: DownloadMediaOptions): Promise<DownloadedFile> {
+  const extension = options.selection.kind === 'audio' ? 'mp3' : 'mp4';
+  const outputPath = await runYtDlpDownload({
+    ytdlpBin: options.ytdlpBin,
+    args: buildDownloadArgs(options),
+    workDir: options.workDir,
+    extension,
+    timeoutMs: options.timeoutMs,
+    expectedStreams: options.expectedStreams ?? 1,
+    ...(options.signal ? { signal: options.signal } : {}),
+    onProgress: options.onProgress,
+  });
   const info = await stat(outputPath);
   return { path: outputPath, sizeBytes: info.size, extension };
 }
 
 export async function downloadSoundCloudAudio(options: DownloadSoundCloudOptions): Promise<DownloadedFile> {
   const extension = 'mp3';
-  const args = buildSoundCloudDownloadArgs(options);
-  const aggregate = createProgressAggregator(1);
-  options.onProgress({ stage: 'downloading' });
-
-  await runProcess({
-    bin: options.ytdlpBin,
-    args,
-    cwd: options.workDir,
+  const outputPath = await runYtDlpDownload({
+    ytdlpBin: options.ytdlpBin,
+    args: buildSoundCloudDownloadArgs(options),
+    workDir: options.workDir,
+    extension,
     timeoutMs: options.timeoutMs,
+    expectedStreams: 1,
     ...(options.signal ? { signal: options.signal } : {}),
-    onLine: (line) => {
-      const update = parseYtDlpLine(line);
-      if (update) options.onProgress(aggregate(update));
-    },
-    maxStdoutBytes: 4 * 1024 * 1024,
+    onProgress: options.onProgress,
   });
-
-  const outputPath = await findOutputFile(options.workDir, extension);
-  if (!outputPath) throw new OutputFileMissingError(extension);
   const info = await stat(outputPath);
   return { path: outputPath, sizeBytes: info.size, extension };
+}
+
+export async function downloadInstagramMedia(options: DownloadInstagramOptions): Promise<DownloadedFile> {
+  const extension = options.selection.kind === 'audio' ? 'mp3' : 'mp4';
+  const outputPath = await runYtDlpDownload({
+    ytdlpBin: options.ytdlpBin,
+    args: buildInstagramDownloadArgs(options),
+    workDir: options.workDir,
+    extension,
+    timeoutMs: options.timeoutMs,
+    expectedStreams: options.expectedStreams ?? 1,
+    ...(options.signal ? { signal: options.signal } : {}),
+    onProgress: options.onProgress,
+  });
+
+  let probed = await probeMediaFile(options.ffprobeBin, outputPath, options.workDir, options.signal).catch(
+    () => undefined,
+  );
+
+  // Instagram часто отдаёт DASH в VP9, который не воспроизводится на iOS в Telegram.
+  if (extension === 'mp4' && probed?.vcodec && probed.vcodec !== 'h264') {
+    options.onProgress({ stage: 'converting' });
+    await transcodeToH264({
+      ffmpegBin: options.ffmpegBin,
+      inputPath: outputPath,
+      cwd: options.workDir,
+      timeoutMs: options.timeoutMs,
+      ...(probed.acodec ? { acodec: probed.acodec } : {}),
+      ...(options.signal ? { signal: options.signal } : {}),
+    });
+    probed = await probeMediaFile(options.ffprobeBin, outputPath, options.workDir, options.signal).catch(
+      () => probed,
+    );
+  }
+
+  const info = await stat(outputPath);
+  return {
+    path: outputPath,
+    sizeBytes: info.size,
+    extension,
+    ...(extension === 'mp4' && probed?.width !== undefined ? { width: probed.width } : {}),
+    ...(extension === 'mp4' && probed?.height !== undefined ? { height: probed.height } : {}),
+    ...(probed?.durationSec !== undefined ? { durationSec: probed.durationSec } : {}),
+  };
 }

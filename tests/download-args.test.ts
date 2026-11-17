@@ -3,9 +3,11 @@ import {
   SOUNDCLOUD_AUDIO_QUALITY,
   SOUNDCLOUD_AUDIO_SELECTOR,
   buildDownloadArgs,
+  buildInstagramDownloadArgs,
   buildSoundCloudDownloadArgs,
 } from '../src/ytdlp/download.js';
 import { buildMetadataArgs, buildUrlMetadataArgs } from '../src/ytdlp/metadata.js';
+import { INSTAGRAM_AUDIO_SELECTOR, instagramFormatSelector } from '../src/instagram/formats.js';
 import { AUDIO_FORMAT_SELECTOR, buildVideoQualities, formatSelector } from '../src/youtube/formats.js';
 import type { MediaSelection, VideoMetadata } from '../src/types.js';
 
@@ -170,6 +172,53 @@ describe('buildSoundCloudDownloadArgs', () => {
     for (const selector of ['', 'best; rm -rf /', 'best$(whoami)']) {
       expect(() => buildSoundCloud({ selector })).toThrow(/селектор/);
     }
+  });
+});
+
+describe('buildInstagramDownloadArgs', () => {
+  const URL = 'https://www.instagram.com/reel/De06up0tDDM/';
+
+  it('собирает аргументы для MP3 из Instagram', () => {
+    const args = buildInstagramDownloadArgs({
+      url: URL,
+      selection: { kind: 'audio' },
+      selector: INSTAGRAM_AUDIO_SELECTOR,
+      workDir: WORK_DIR,
+      nodePath: '/usr/local/bin/node',
+    });
+    expect(args).toContain('--extract-audio');
+    expect(args[args.indexOf('--audio-format') + 1]).toBe('mp3');
+    expect(args[args.indexOf('--audio-quality') + 1]).toBe('0');
+    expect(args).toContain('--embed-metadata');
+    expect(args).toContain('--embed-thumbnail');
+    expect(args[args.length - 1]).toBe(URL);
+  });
+
+  it('собирает аргументы для MP4 с выбранным качеством Instagram', () => {
+    const selector = instagramFormatSelector({ kind: 'video', height: 1280 });
+    const args = buildInstagramDownloadArgs({
+      url: URL,
+      selection: { kind: 'video', height: 1280 },
+      selector,
+      workDir: WORK_DIR,
+      nodePath: '/usr/local/bin/node',
+    });
+    expect(args[args.indexOf('--format') + 1]).toBe(selector);
+    expect(args[args.indexOf('--merge-output-format') + 1]).toBe('mp4');
+    expect(args).not.toContain('--extract-audio');
+    expect(args[args.length - 1]).toBe(URL);
+  });
+
+  it('не пропускает чужие URL в слой Instagram yt-dlp', () => {
+    expect(() =>
+      buildInstagramDownloadArgs({
+        url: 'https://youtube.com/watch?v=dQw4w9WgXcQ',
+        selection: { kind: 'audio' },
+        selector: INSTAGRAM_AUDIO_SELECTOR,
+        workDir: WORK_DIR,
+        nodePath: '/usr/local/bin/node',
+      }),
+    ).toThrow(/Instagram/);
   });
 });
 

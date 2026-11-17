@@ -17,6 +17,32 @@ describe('callback data', () => {
     expect(parseCallbackData(data)).toEqual({ kind: 'format', videoId: VIDEO_ID, selection: { kind: 'video', height: 1080 } });
   });
 
+  it('собирает и разбирает выбор формата Instagram', () => {
+    const audio = formatCallbackData('De06up0tDDM', { kind: 'audio' }, 'instagram');
+    expect(audio).toBe('ig:De06up0tDDM:a');
+    expect(parseCallbackData(audio)).toEqual({
+      kind: 'instagram_format',
+      shortcode: 'De06up0tDDM',
+      selection: { kind: 'audio' },
+    });
+
+    const video = formatCallbackData('De06up0tDDM', { kind: 'video', height: 1280 }, 'instagram');
+    expect(video).toBe('ig:De06up0tDDM:v:1280');
+    expect(parseCallbackData(video)).toEqual({
+      kind: 'instagram_format',
+      shortcode: 'De06up0tDDM',
+      selection: { kind: 'video', height: 1280 },
+    });
+
+    const fallback = formatCallbackData('De06up0tDDM', { kind: 'video_default' }, 'instagram');
+    expect(fallback).toBe('ig:De06up0tDDM:v');
+    expect(parseCallbackData(fallback)).toEqual({
+      kind: 'instagram_format',
+      shortcode: 'De06up0tDDM',
+      selection: { kind: 'video_default' },
+    });
+  });
+
   it('разбирает отмену и собирает её детерминированно', () => {
     expect(parseCallbackData(cancelCallbackData(TASK_ID))).toEqual({ kind: 'cancel', taskId: TASK_ID });
   });

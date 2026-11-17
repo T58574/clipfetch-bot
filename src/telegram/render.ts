@@ -14,7 +14,9 @@ function titleHeader(metadata: VideoMetadata | undefined): string {
 }
 
 export function selectionLabel(selection: MediaSelection): string {
-  return selection.kind === 'audio' ? 'MP3' : `MP4 ${selection.height}p`;
+  if (selection.kind === 'audio') return 'MP3';
+  if (selection.kind === 'video_default') return 'MP4';
+  return `MP4 ${selection.height}p`;
 }
 
 export function renderVideoInfo(
@@ -23,16 +25,21 @@ export function renderVideoInfo(
   hasAudio: boolean,
   hadPlaylistParam: boolean,
   uploadLimitBytes: number,
+  provider: 'youtube' | 'instagram' = 'youtube',
+  hasFallbackVideo = false,
 ): string {
+  const authorLabel = provider === 'instagram' ? 'Автор' : 'Канал';
   const lines = [
     `<b>${escapeHtml(truncate(metadata.title, TITLE_DISPLAY_LENGTH))}</b>`,
-    `Канал: ${escapeHtml(truncate(metadata.uploader ?? 'неизвестен', 80))}`,
+    `${authorLabel}: ${escapeHtml(truncate(metadata.uploader ?? 'неизвестен', 80))}`,
     `Длительность: ${formatDuration(metadata.durationSec)}`,
     '',
     'Выберите формат:',
   ];
   if (hasAudio) lines.push('🎵 MP3 — только аудио');
   if (qualities.length > 0) lines.push('🎬 MP4 — H.264/AAC, варианты качества кнопками ниже');
+  else if (hasFallbackVideo) lines.push('🎬 MP4 — H.264/AAC, стандартное качество');
+  else if (provider === 'instagram') lines.push('MP4-варианты для этого видео недоступны.');
   else lines.push('MP4-варианты H.264 для этого видео недоступны.');
   if (qualities.some((quality) => quality.exceedsLimit)) {
     lines.push('', `⚠️ Варианты с пометкой могут не пройти по лимиту Telegram (${formatBytes(uploadLimitBytes)}).`);
@@ -45,18 +52,23 @@ export function formatSelectionKeyboard(
   videoId: string,
   qualities: VideoQuality[],
   hasAudio: boolean,
+  provider: 'youtube' | 'instagram' = 'youtube',
+  hasFallbackVideo = false,
 ): InlineKeyboard {
   const rows: InlineKeyboardButton[][] = [];
   if (hasAudio) {
-    rows.push([{ text: '🎵 MP3', callback_data: formatCallbackData(videoId, { kind: 'audio' }) }]);
+    rows.push([{ text: '🎵 MP3', callback_data: formatCallbackData(videoId, { kind: 'audio' }, provider) }]);
   }
   for (let index = 0; index < qualities.length; index += 2) {
     rows.push(
       qualities.slice(index, index + 2).map((quality) => ({
         text: `🎬 ${qualityLabel(quality)}`,
-        callback_data: formatCallbackData(videoId, { kind: 'video', height: quality.height }),
+        callback_data: formatCallbackData(videoId, { kind: 'video', height: quality.height }, provider),
       })),
     );
+  }
+  if (qualities.length === 0 && hasFallbackVideo) {
+    rows.push([{ text: '🎬 MP4', callback_data: formatCallbackData(videoId, { kind: 'video_default' }, provider) }]);
   }
   return InlineKeyboard.from(rows);
 }
@@ -131,7 +143,7 @@ export function renderFailed(metadata: VideoMetadata | undefined, selection: Med
 export function renderStartMessage(uploadLimitBytes: number): string {
   return [
     '👋 <b>YouTube Download Bot</b>',
-    'Пришлите ссылку на видео YouTube или трек SoundCloud: для YouTube предложу MP3 или MP4 с выбором качества, трек SoundCloud пришлю в MP3.',
+    'Пришлите ссылку на видео YouTube, Reels/видео Instagram или трек SoundCloud: для YouTube и Instagram предложу MP3 или MP4 с выбором качества, трек SoundCloud пришлю в MP3.',
     '',
     renderHelpMessage(uploadLimitBytes),
   ].join('\n');
@@ -144,10 +156,10 @@ export function renderQueueFull(): string {
 export function renderHelpMessage(uploadLimitBytes: number): string {
   return [
     '<b>Как пользоваться</b>',
-    '1. Пришлите ссылку на отдельное видео YouTube (/watch, /shorts, youtu.be) или на трек SoundCloud (soundcloud.com/…, on.soundcloud.com/…).',
-    '2. Для YouTube выберите MP3 или вариант MP4. Трек SoundCloud скачается сразу в MP3.',
+    '1. Пришлите ссылку на видео YouTube (/watch, /shorts, youtu.be), видео Instagram (/reel/…, /p/…, /tv/…) или трек SoundCloud (soundcloud.com/…, on.soundcloud.com/…).',
+    '2. Для YouTube и Instagram выберите MP3 или вариант MP4. Трек SoundCloud скачается сразу в MP3.',
     '3. Следите за прогрессом; если передумали — нажмите «Отмена».',
     '',
-    `Плейлисты и прямые трансляции не поддерживаются. Лимит отправки в Telegram: ${formatBytes(uploadLimitBytes)}.`,
+    `Плейлисты, карусели, Stories и прямые трансляции не поддерживаются. Лимит отправки в Telegram: ${formatBytes(uploadLimitBytes)}.`,
   ].join('\n');
 }

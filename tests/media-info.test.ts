@@ -41,6 +41,16 @@ describe('размеры видео', () => {
   it('подставляет 16:9, если формат неизвестен', () => {
     expect(videoDimensions({ ...metadata, formats: [] }, 720)).toEqual({ width: 1280, height: 720 });
   });
+
+  it('берёт размеры для VP9-форматов Instagram, когда нет H.264', () => {
+    const igMeta: VideoMetadata = {
+      ...metadata,
+      id: 'De06up0tDDM',
+      formats: [{ formatId: 'dash-3v', ext: 'mp4', width: 720, height: 1280, vcodec: 'vp09.00.31', acodec: 'none' }],
+    };
+    expect(findVideoDimensions(igMeta, 1280)).toEqual({ width: 720, height: 1280 });
+    expect(videoDimensions(igMeta, 1280)).toEqual({ width: 720, height: 1280 });
+  });
 });
 
 describe('buildMediaAttributes', () => {

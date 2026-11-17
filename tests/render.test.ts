@@ -48,6 +48,7 @@ describe('selectionLabel', () => {
   it('подписывает выбранный формат', () => {
     expect(selectionLabel({ kind: 'audio' })).toBe('MP3');
     expect(selectionLabel({ kind: 'video', height: 1080 })).toBe('MP4 1080p');
+    expect(selectionLabel({ kind: 'video_default' })).toBe('MP4');
   });
 });
 
@@ -82,6 +83,14 @@ describe('клавиатуры', () => {
   it('не добавляет MP3, если звука нет', () => {
     const keyboard = formatSelectionKeyboard('dQw4w9WgXcQ', qualities, false);
     expect(keyboard.inline_keyboard.map((row) => row.length)).toEqual([2]);
+  });
+
+  it('собирает клавиатуру выбора форматов для Instagram и fallback MP4', () => {
+    const keyboard = formatSelectionKeyboard('De06up0tDDM', qualities, true, 'instagram');
+    expect(callbackData(keyboard)).toEqual(['ig:De06up0tDDM:a', 'ig:De06up0tDDM:v:720', 'ig:De06up0tDDM:v:1080']);
+
+    const fallback = formatSelectionKeyboard('De06up0tDDM', [], true, 'instagram', true);
+    expect(callbackData(fallback)).toEqual(['ig:De06up0tDDM:a', 'ig:De06up0tDDM:v']);
   });
 
   it('в кнопке отмены лежит id задачи', () => {

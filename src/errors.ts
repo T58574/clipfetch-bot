@@ -1,12 +1,15 @@
 import { formatBytes } from './format.js';
+import type { MediaProvider } from './types.js';
 
 export type YtDlpFailureKind =
   | 'youtube_blocked'
+  | 'login_required'
   | 'unavailable'
   | 'private'
   | 'age_restricted'
   | 'members_only'
   | 'live'
+  | 'no_video'
   | 'unsupported'
   | 'format_unavailable'
   | 'too_large'
@@ -135,11 +138,15 @@ export function classifyYtDlpFailure(stderr: string): YtDlpFailureKind {
   if (/sign in to confirm|not a bot|confirm you.?re not a bot|use --cookies|cookies-from-browser/.test(text)) {
     return 'youtube_blocked';
   }
+  if (/locked behind the login page|login required|you need to log in|empty media response/.test(text)) {
+    return 'login_required';
+  }
+  if (/there is no video in this post|no video in this post/.test(text)) return 'no_video';
   if (/this live event|is live|live event will begin|premieres in/.test(text)) return 'live';
   if (/private video|video is private/.test(text)) return 'private';
   if (/age-restricted|confirm your age|inappropriate for some users/.test(text)) return 'age_restricted';
   if (/members-only|join this channel|channel members/.test(text)) return 'members_only';
-  if (/video unavailable|this video is unavailable|has been removed|removed by the uploader/.test(text)) {
+  if (/video unavailable|this video is unavailable|has been removed|removed by the uploader|video not found|http error 404/.test(text)) {
     return 'unavailable';
   }
   if (/requested format is not available|format .* is not available|requested downloading of .* not available/.test(text)) {
@@ -151,7 +158,7 @@ export function classifyYtDlpFailure(stderr: string): YtDlpFailureKind {
   if (/timed out|timeout|temporary failure|name or service not known|unable to download webpage|connection (?:refused|reset)|network is unreachable|getaddrinfo/.test(text)) {
     return 'network';
   }
-  if (/ffmpeg|ffprobe|postprocessing|conversion failed|error while opening decoder|merging formats/.test(text)) {
+  if (/ffmpeg|ffprobe|postprocessing|conversion failed|error while opening decoder|merging formats|does not contain any stream/.test(text)) {
     return 'conversion';
   }
   return 'unknown';
@@ -160,6 +167,7 @@ export function classifyYtDlpFailure(stderr: string): YtDlpFailureKind {
 export function ytDlpFailureMessage(kind: YtDlpFailureKind): string {
   switch (kind) {
     case 'youtube_blocked':
+    case 'login_required':
       return 'YouTube запросил подтверждение, что запрос делает человек. С серверного IP это иногда требует cookies или PO token; в первой версии авторизация не поддерживается. Попробуйте позже.';
     case 'unavailable':
       return 'Видео недоступно: удалено, скрыто или ограничено автором.';
@@ -171,6 +179,7 @@ export function ytDlpFailureMessage(kind: YtDlpFailureKind): string {
       return 'Видео доступно только участникам канала. Скачать его нельзя.';
     case 'live':
       return 'Прямые трансляции не поддерживаются. Дождитесь окончания эфира и пришлите обычную ссылку.';
+    case 'no_video':
     case 'unsupported':
       return 'YouTube не отдал видеоформаты для этой ссылки. Проверьте, что это обычное видео, а не трансляция или playlist.';
     case 'format_unavailable':
@@ -204,6 +213,7 @@ export function soundCloudFailureMessage(kind: YtDlpFailureKind): string {
       return 'Трек доступен только подписчикам автора. Скачать его нельзя.';
     case 'live':
       return 'Прямые эфиры SoundCloud не поддерживаются.';
+    case 'no_video':
     case 'unsupported':
       return 'SoundCloud не отдал аудио для этой ссылки. Проверьте, что это отдельный трек, а не плейлист.';
     case 'format_unavailable':
@@ -221,18 +231,62 @@ export function soundCloudFailureMessage(kind: YtDlpFailureKind): string {
     case 'cancelled':
       return 'Задача отменена.';
     case 'youtube_blocked':
+    case 'login_required':
       return 'SoundCloud запросил подтверждение доступа. Попробуйте позже.';
     case 'unknown':
       return 'Не удалось скачать трек из SoundCloud. Попробуйте позже; подробности есть в логах сервера.';
   }
 }
 
+export function instagramFailureMessage(kind: YtDlpFailureKind): string {
+  switch (kind) {
+    case 'youtube_blocked':
+    case 'login_required':
+      return 'Instagram ограничил доступ к этому посту или требует авторизацию (cookies). Попробуйте позже или настройте YTDLP_COOKIES_FILE.';
+    case 'unavailable':
+      return 'Публикация Instagram недоступна: удалена, скрыта или из приватного аккаунта.';
+    case 'private':
+      return 'Это приватный аккаунт или публикация Instagram, скачать её нельзя.';
+    case 'age_restricted':
+      return 'Публикация Instagram имеет возрастное ограничение и недоступна без авторизации.';
+    case 'members_only':
+      return 'Публикация Instagram доступна только подписчикам. Скачать её нельзя.';
+    case 'live':
+      return 'Прямые эфиры Instagram не поддерживаются.';
+    case 'no_video':
+      return 'В этом посте Instagram нет видео (возможно, это только фото).';
+    case 'unsupported':
+      return 'Instagram не отдал видео для этой ссылки. Проверьте, что это Reels или видеопост.';
+    case 'format_unavailable':
+      return 'Выбранное качество больше недоступно. Пришлите ссылку заново и выберите другой вариант.';
+    case 'too_large':
+      return 'Файл превышает допустимый размер. Выберите качество ниже или аудио MP3.';
+    case 'rate_limited':
+      return 'Instagram временно ограничил частоту запросов или требует вход. Подождите немного и попробуйте снова.';
+    case 'network':
+      return 'Сетевая ошибка при обращении к Instagram. Проверьте соединение на сервере и попробуйте позже.';
+    case 'conversion':
+      return 'Ошибка обработки видео или конвертации в MP3. Попробуйте другое качество; если повторяется — проверьте ffmpeg в логах.';
+    case 'timeout':
+      return 'Операция заняла слишком много времени и была остановлена. Попробуйте видео короче или качество ниже.';
+    case 'cancelled':
+      return 'Задача отменена.';
+    case 'unknown':
+      return 'Не удалось скачать видео из Instagram. Попробуйте позже; подробности есть в логах сервера.';
+  }
+}
+
 export function userMessageForError(
   error: unknown,
   uploadLimitBytes: number,
-  provider: 'youtube' | 'soundcloud' = 'youtube',
+  provider: MediaProvider = 'youtube',
 ): string {
-  const failureMessage = provider === 'soundcloud' ? soundCloudFailureMessage : ytDlpFailureMessage;
+  const failureMessage =
+    provider === 'soundcloud'
+      ? soundCloudFailureMessage
+      : provider === 'instagram'
+        ? instagramFailureMessage
+        : ytDlpFailureMessage;
   if (error instanceof FileTooLargeError) {
     const prefix = error.estimated ? 'Ожидаемый размер файла' : 'Файл весит';
     const suffix =
@@ -251,6 +305,11 @@ export function userMessageForError(
   }
   if (error instanceof UnsupportedVideoError) {
     if (error.kind === 'live') return failureMessage('live');
+    if (error.kind === 'playlist') {
+      return provider === 'instagram'
+        ? 'Посты Instagram с несколькими медиафайлами (карусели) не поддерживаются. Пришлите ссылку на одно видео или Reels.'
+        : 'Плейлисты не поддерживаются. Пришлите ссылку на отдельное видео.';
+    }
     if (error.kind === 'no_video') return 'Для этого видео нет MP4-вариантов. Можно скачать только MP3.';
     if (error.kind === 'no_audio') return 'Для этого видео нет аудиодорожки. MP3 недоступен.';
     if (error.kind === 'format_unavailable') return failureMessage('format_unavailable');

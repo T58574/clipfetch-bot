@@ -24,6 +24,7 @@ interface RawMetadata {
   artists?: unknown;
   track?: unknown;
   album?: unknown;
+  channel?: unknown;
   is_live?: unknown;
   live_status?: unknown;
   _type?: unknown;
@@ -139,7 +140,7 @@ export function normalizeMetadata(
   }
 
   const title = textValue(raw.title, 300) ?? fallbackTitle;
-  const uploader = textValue(raw.uploader, 200);
+  const uploader = textValue(raw.uploader, 200) ?? textValue(raw.channel, 200);
 
   let artist: string | undefined;
   if (typeof raw.artist === 'string') {

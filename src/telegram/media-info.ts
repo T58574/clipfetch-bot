@@ -25,10 +25,12 @@ export function buildMediaCaption(metadata: VideoMetadata, selection: MediaSelec
 
 /** Размеры кадра по данным метаданных: undefined, если формат не найден. */
 export function findVideoDimensions(metadata: VideoMetadata, height: number): { width?: number; height?: number } {
-  const formats = metadata.formats.filter(
-    (format) => format.ext === 'mp4' && format.vcodec?.startsWith('avc1') && format.height === height,
+  const mp4Formats = metadata.formats.filter(
+    (format) => format.ext === 'mp4' && format.vcodec !== 'none' && format.height === height,
   );
-  const chosen = formats.find((format) => !format.acodec || format.acodec === 'none') ?? formats[0];
+  const avcFormats = mp4Formats.filter((format) => format.vcodec?.startsWith('avc1'));
+  const candidates = avcFormats.length > 0 ? avcFormats : mp4Formats;
+  const chosen = candidates.find((format) => !format.acodec || format.acodec === 'none') ?? candidates[0];
   return {
     ...(chosen?.width !== undefined ? { width: chosen.width } : {}),
     ...(chosen?.height !== undefined ? { height: chosen.height } : {}),

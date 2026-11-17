@@ -3,9 +3,16 @@ import { FileTooLargeError, TaskCancelledError, UnsupportedVideoError } from '..
 import type { Logger } from '../logger.js';
 import type { MediaSelection, Task, TaskContext, VideoMetadata } from '../types.js';
 import { createTaskDir, removeTaskDir } from '../files.js';
-import { downloadMedia, downloadSoundCloudAudio } from '../ytdlp/download.js';
+import { downloadInstagramMedia, downloadMedia, downloadSoundCloudAudio } from '../ytdlp/download.js';
 import { fetchVideoMetadata } from '../ytdlp/metadata.js';
 import { ytdlpNetworkOptions } from '../ytdlp/args.js';
+import {
+  buildInstagramVideoQualities,
+  hasInstagramDownloadableAudio,
+  hasInstagramFallbackVideo,
+  INSTAGRAM_AUDIO_SELECTOR,
+  INSTAGRAM_DEFAULT_VIDEO_SELECTOR,
+} from '../instagram/formats.js';
 import { buildVideoQualities, AUDIO_FORMAT_SELECTOR } from '../youtube/formats.js';
 import type { MediaSender } from './sender.js';
 
@@ -29,7 +36,7 @@ export interface DownloadTaskFactoryOptions {
 
 export function createDownloadTask(options: DownloadTaskFactoryOptions): Task {
   const { id, ownerId, chatId, videoId, selection, config, sender, logger, workRoot, onMetadata } = options;
-  const label = `${videoId}/${selection.kind === 'audio' ? 'mp3' : `${selection.height}p`}`;
+  const label = `${videoId}/${selection.kind === 'audio' ? 'mp3' : selection.kind === 'video_default' ? 'mp4' : `${selection.height}p`}`;
 
   return {
     id,
@@ -175,6 +182,123 @@ export function createSoundCloudTask(options: SoundCloudTaskFactoryOptions): Tas
           taskId: id,
           trackId: metadata.id,
           sizeBytes: file.sizeBytes,
+        });
+      } finally {
+        await removeTaskDir(taskDir, workRoot).catch((error: unknown) => {
+          logger.warn('task_dir_cleanup_failed', { taskId: id, error });
+        });
+      }
+    },
+  };
+}
+
+export interface InstagramTaskFactoryOptions {
+  id: string;
+  ownerId: number;
+  chatId: number;
+  shortcode: string;
+  url: string;
+  selection: MediaSelection;
+  metadata: VideoMetadata;
+  config: AppConfig;
+  sender: MediaSender;
+  logger: Logger;
+  workRoot: string;
+  onMetadata?: (metadata: VideoMetadata) => void;
+}
+
+/**
+ * Задача скачивания Instagram: опирается на уже полученные метаданные
+ * (чтобы не делать лишний запрос к Instagram) и при необходимости приводит видео к H.264.
+ */
+export function createInstagramTask(options: InstagramTaskFactoryOptions): Task {
+  const { id, ownerId, chatId, shortcode, url, selection, metadata, config, sender, logger, workRoot, onMetadata } =
+    options;
+  const label = `instagram/${shortcode}/${selection.kind === 'audio' ? 'mp3' : selection.kind === 'video_default' ? 'mp4' : `${selection.height}p`}`;
+
+  return {
+    id,
+    ownerId,
+    label,
+    run: async (context: TaskContext) => {
+      const qualities = buildInstagramVideoQualities(metadata, config.uploadLimitBytes);
+      let selector: string;
+      let expectedStreams = 1;
+      if (selection.kind === 'video') {
+        const quality = qualities.find((entry) => entry.height === selection.height);
+        if (!quality) {
+          throw new UnsupportedVideoError('format_unavailable', 'Выбранное качество недоступно');
+        }
+        if (
+          quality.estimateSource === 'reported' &&
+          quality.estimatedBytes !== undefined &&
+          quality.estimatedBytes > config.uploadLimitBytes
+        ) {
+          throw new FileTooLargeError(quality.estimatedBytes, config.uploadLimitBytes, true);
+        }
+        selector = quality.selector;
+        expectedStreams = quality.needsAudio ? 2 : 1;
+      } else if (selection.kind === 'video_default') {
+        if (!hasInstagramFallbackVideo(metadata)) {
+          throw new UnsupportedVideoError('no_video', 'Нет видеопотока');
+        }
+        selector = INSTAGRAM_DEFAULT_VIDEO_SELECTOR;
+        expectedStreams = metadata.hasAudio ? 2 : 1;
+      } else {
+        if (!hasInstagramDownloadableAudio(metadata)) {
+          throw new UnsupportedVideoError('no_audio', 'Нет аудиодорожки');
+        }
+        selector = INSTAGRAM_AUDIO_SELECTOR;
+      }
+
+      throwIfAborted(context.signal);
+      const taskDir = await createTaskDir(workRoot);
+      logger.info('instagram_task_dir_created', { taskId: id, shortcode, selection: label });
+      try {
+        const file = await downloadInstagramMedia({
+          url,
+          selection,
+          selector,
+          workDir: taskDir,
+          nodePath: process.execPath,
+          ytdlpBin: config.ytdlpBin,
+          ffmpegBin: config.ffmpegBin,
+          ffprobeBin: config.ffprobeBin,
+          ...(config.ffmpegLocation ? { ffmpegLocation: config.ffmpegLocation } : {}),
+          network: ytdlpNetworkOptions(config),
+          expectedStreams,
+          timeoutMs: config.downloadTimeoutMs,
+          signal: context.signal,
+          onProgress: context.report,
+        });
+        throwIfAborted(context.signal);
+
+        if (file.sizeBytes > config.uploadLimitBytes) {
+          throw new FileTooLargeError(file.sizeBytes, config.uploadLimitBytes);
+        }
+
+        const enrichedMetadata: VideoMetadata =
+          file.durationSec !== undefined && metadata.durationSec === undefined
+            ? { ...metadata, durationSec: file.durationSec }
+            : metadata;
+        onMetadata?.(enrichedMetadata);
+
+        context.report({ stage: 'uploading' });
+        await sender.send({
+          chatId,
+          file,
+          metadata: enrichedMetadata,
+          selection,
+          signal: context.signal,
+          onProgress: (percent) => {
+            context.report({ stage: 'uploading', percent });
+          },
+        });
+        logger.info('instagram_task_uploaded', {
+          taskId: id,
+          shortcode,
+          sizeBytes: file.sizeBytes,
+          extension: file.extension,
         });
       } finally {
         await removeTaskDir(taskDir, workRoot).catch((error: unknown) => {

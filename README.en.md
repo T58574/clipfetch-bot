@@ -1,12 +1,13 @@
 # YouTube Download Bot
 
-A TypeScript Telegram bot that downloads **single YouTube videos** (MP3 or MP4 H.264/AAC with quality selection) and **SoundCloud tracks** (straight to MP3), with real `yt-dlp` progress and task cancellation.
+A TypeScript Telegram bot that downloads **single YouTube videos** and **Instagram** videos/Reels (MP3 or MP4 H.264/AAC with quality selection) and **SoundCloud tracks** (straight to MP3), with real `yt-dlp` progress and task cancellation.
 
 [Русская версия →](README.md)
 
 ## Features
 
 - accepts `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/embed/…`, `/v/…` links; the `list=` parameter is ignored — only the linked video is downloaded;
+- accepts Instagram `instagram.com/reel/…`, `/reels/…`, `/p/…`, `/tv/…` links (including `/{user}/reel/…` and `/share/reel/…`) — MP4 quality picker or MP3 extraction, matching YouTube;
 - accepts SoundCloud `soundcloud.com/artist/track` and short `on.soundcloud.com/…` links — tracks are downloaded straight to MP3, with no quality picker and no MP4;
 - format selection via inline buttons: MP3 (LAME V0) or MP4 H.264/AAC with up to 8 quality options;
 - progress from actual `yt-dlp` output: percentages only when the exact size is known, otherwise downloaded bytes; speed and ETA come from `yt-dlp` as well;
@@ -239,6 +240,7 @@ After updating `yt-dlp`, run a couple of videos manually: YouTube changes more o
 ### Downloading
 
 - Single videos only: `/playlist` and URLs with `list=` are rejected, so are `/live/…` streams.
+- Instagram: single Reels, video posts (`/p/…`) and `/tv/…` only. Stories, multi-item carousels, photo-only posts and opaque `/share/<token>` links without `/reel/`/`/p/` are rejected. When Instagram provides VP9 DASH streams, the bot normalizes them to H.264 via `ffmpeg` for iOS Telegram playback; native H.264 is sent without transcoding. Some posts may require `YTDLP_COOKIES_FILE`.
 - SoundCloud: individual tracks only. Playlists and sets (`/artist/sets/…`) are rejected. SoundCloud currently serves AAC/HLS audio, so producing MP3 requires one ffmpeg transcode; if a track ever exposes a native MP3 stream, `yt-dlp` uses it without re-encoding.
 - MP4 is H.264 (avc1) + m4a only: AV1/VP9 are deliberately not offered for maximum Telegram client compatibility. If a video has no H.264 variant and no audio, the bot says there is nothing to download.
 - Private, age-restricted and region-locked videos, as well as "confirm you're not a bot" checks, may be unavailable: by default the bot passes neither cookies nor PO tokens (intentionally — cookies grant account access and have no place in a shared service). If the bot check gets in the way, see "Protecting against YouTube blocks".
@@ -265,12 +267,13 @@ src/
   logger.ts      JSON logs with token/secret redaction
   errors.ts      typed errors and user-facing messages
   format.ts      byte/duration formatting, HTML escaping
-  links.ts       link provider detection: YouTube or SoundCloud
+  links.ts       link provider detection: YouTube, Instagram or SoundCloud
   youtube/       URL parsing, format and quality selection, metadata normalization
+  instagram/     Instagram URL parsing and format/quality selection
   soundcloud/    SoundCloud track URL parsing
-  ytdlp/         safe yt-dlp process launch, progress and metadata parsing, tool checks
+  ytdlp/         safe yt-dlp process launch, ffprobe/ffmpeg handling, progress and metadata parsing
   telegram/      bot, handlers, message rendering, file sending, progress message
-tests/           18 unit test files (vitest)
+tests/           20 unit test files (vitest)
 deploy/          systemd unit
 ```
 
@@ -279,12 +282,12 @@ deploy/          systemd unit
 ## Tests
 
 ```bash
-npm test              # vitest run — 18 files, 174 tests
+npm test              # vitest run — 20 files, 207 tests
 npm run typecheck     # tsc --noEmit
 npm run typecheck:tests
 ```
 
-Covered: YouTube and SoundCloud URL parsing, link provider detection, callback data and selection storage, ID-based access, queueing and cancellation, size estimates and format selectors, `yt-dlp` progress parsing (including estimates and two-stream MP4), message rendering, config parsing, log redaction, file handling, `yt-dlp` launch arguments, error mapping.
+Covered: YouTube, Instagram and SoundCloud URL parsing, link provider detection, callback data and selection storage, ID-based access, queueing and cancellation, size estimates and format selectors, `yt-dlp` progress parsing (including estimates and two-stream MP4), message rendering, config parsing, log redaction, file handling, `yt-dlp` launch arguments, error mapping.
 
 ## Real-world sample run
 

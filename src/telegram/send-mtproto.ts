@@ -23,8 +23,10 @@ export function buildMediaAttributes(
   metadata: VideoMetadata,
   selection: MediaSelection,
   fileName: string,
+  probed?: Pick<DownloadedFile, 'width' | 'height' | 'durationSec'>,
 ): Api.TypeDocumentAttribute[] {
   const attributes: Api.TypeDocumentAttribute[] = [new Api.DocumentAttributeFilename({ fileName })];
+  const duration = Math.round(probed?.durationSec ?? metadata.durationSec ?? 0);
   if (selection.kind === 'audio') {
     const performer = audioPerformer(metadata);
     attributes.push(
@@ -32,17 +34,22 @@ export function buildMediaAttributes(
         voice: false,
         title: audioTitle(metadata),
         ...(performer ? { performer } : {}),
-        duration: Math.round(metadata.durationSec ?? 0),
+        duration,
       }),
     );
     return attributes;
   }
-  const { width, height } = videoDimensions(metadata, selection.height);
+  const { width, height } =
+    probed?.width !== undefined && probed?.height !== undefined
+      ? { width: probed.width, height: probed.height }
+      : selection.kind === 'video'
+        ? videoDimensions(metadata, selection.height)
+        : { width: 720, height: 1280 };
   attributes.push(
     new Api.DocumentAttributeVideo({
       w: width,
       h: height,
-      duration: Math.round(metadata.durationSec ?? 0),
+      duration,
       supportsStreaming: true,
     }),
   );
@@ -112,9 +119,9 @@ export async function sendMediaViaMtproto(options: MtprotoSendOptions): Promise<
       file: upload,
       caption: buildMediaCaption(metadata, selection),
       parseMode: 'html',
-      attributes: buildMediaAttributes(metadata, selection, fileName),
+      attributes: buildMediaAttributes(metadata, selection, fileName, file),
       forceDocument: false,
-      supportsStreaming: selection.kind === 'video',
+      supportsStreaming: selection.kind !== 'audio',
       workers: UPLOAD_WORKERS,
       progressCallback,
     });
